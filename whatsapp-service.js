@@ -5,6 +5,7 @@ const {
   makeCacheableSignalKeyStore,
   generateWAMessageFromContent,
   generateMessageIDV2,
+  fetchLatestWaWebVersion,
 } = require("@whiskeysockets/baileys");
 const http = require("http");
 const crypto = require("crypto");
@@ -17,6 +18,63 @@ let connectionStatus = "disconnected"; // 'disconnected', 'connecting', 'qr', 'c
 let lastQr = null;
 let isResetting = false; // flag to abort auto-reconnect during manual reset
 let reconnectDelay = 3000; // starts at 3s, doubles on each failure (max 60s)
+let reconnectTimer = null;
+let connectionGeneration = 0;
+let lastKnownWaVersion = null;
+let currentWaVersion = null;
+
+function clearReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect(delayMs) {
+  clearReconnectTimer();
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectToWhatsApp().catch((err) => {
+      console.error("[WhatsApp] Error during reconnect:", err?.message || err);
+      if (!isResetting) {
+        const nextDelay = reconnectDelay;
+        reconnectDelay = Math.min(reconnectDelay * 2, 60000);
+        scheduleReconnect(nextDelay);
+      }
+    });
+  }, delayMs);
+}
+
+async function resolveWaWebVersion() {
+  const fetchOpts =
+    typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+      ? { signal: AbortSignal.timeout(10000) }
+      : {};
+
+  try {
+    const { version, isLatest, error } = await fetchLatestWaWebVersion(fetchOpts);
+    if (isLatest && Array.isArray(version) && version.length === 3) {
+      lastKnownWaVersion = version;
+      currentWaVersion = version;
+      console.log(`[WhatsApp] Using live WA Web version: ${version.join(".")}`);
+      return version;
+    }
+    console.warn(
+      "[WhatsApp] fetchLatestWaWebVersion did not return live version:",
+      error?.message || error || "unknown"
+    );
+  } catch (err) {
+    console.warn("[WhatsApp] Failed to fetch WA Web version:", err?.message || err);
+  }
+
+  if (lastKnownWaVersion) {
+    currentWaVersion = lastKnownWaVersion;
+    console.log(`[WhatsApp] Falling back to cached WA Web version: ${lastKnownWaVersion.join(".")}`);
+    return lastKnownWaVersion;
+  }
+
+  return undefined;
+}
 
 function destroySocket() {
   if (sock) {
@@ -49,23 +107,37 @@ function clearAuthFiles() {
 async function connectToWhatsApp() {
   if (isResetting) return; // do not start a new connection during reset
 
+  clearReconnectTimer();
+  const gen = ++connectionGeneration;
+
   const authDir = path.join(__dirname, "auth_info_baileys");
   if (!fs.existsSync(authDir)) {
     fs.mkdirSync(authDir, { recursive: true });
   }
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
+  if (isResetting || gen !== connectionGeneration) return;
 
-  sock = makeWASocket({
+  const version = await resolveWaWebVersion();
+  if (isResetting || gen !== connectionGeneration) return;
+
+  destroySocket();
+
+  const socketConfig = {
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys),
     },
     printQRInTerminal: false,
     defaultQueryTimeoutMs: undefined,
-  });
+  };
+  if (version) {
+    socketConfig.version = version;
+  }
+
+  sock = makeWASocket(socketConfig);
 
   sock.ev.on("connection.update", async (update) => {
-    if (isResetting) return; // ignore events during reset
+    if (isResetting || gen !== connectionGeneration) return; // ignore stale events or events during reset
 
     const { connection, lastDisconnect, qr } = update;
 
@@ -79,24 +151,33 @@ async function connectToWhatsApp() {
     }
 
     if (connection === "close") {
-      const statusCode = lastDisconnect?.error?.output?.statusCode;
+      const err = lastDisconnect?.error;
+      const statusCode = err?.output?.statusCode;
+      const reason = err?.message || "unknown";
       const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-      console.log("Connection closed, reconnecting: ", shouldReconnect, "| delay:", reconnectDelay, "ms");
+      const isRestartRequired = statusCode === DisconnectReason.restartRequired;
+      const delay = isRestartRequired ? 1000 : reconnectDelay;
 
-      if (isResetting) return;
+      console.log(
+        `[WhatsApp] Connection closed | statusCode: ${statusCode ?? "N/A"} | reason: ${reason} | reconnecting: ${shouldReconnect} | delay: ${delay}ms`
+      );
+
+      if (isResetting || gen !== connectionGeneration) return;
 
       connectionStatus = "disconnected";
       lastQr = null;
 
       if (shouldReconnect) {
-        const delay = reconnectDelay;
-        reconnectDelay = Math.min(reconnectDelay * 2, 60000); // exponential backoff, cap at 60s
-        setTimeout(connectToWhatsApp, delay);
+        if (!isRestartRequired) {
+          reconnectDelay = Math.min(reconnectDelay * 2, 60000); // exponential backoff, cap at 60s
+        }
+        scheduleReconnect(delay);
       } else {
         reconnectDelay = 3000; // reset backoff on clean logout
         console.log("Logged out from WhatsApp. Clearing auth info and generating new QR.");
+        destroySocket();
         clearAuthFiles();
-        setTimeout(connectToWhatsApp, 2000);
+        scheduleReconnect(2000);
       }
     } else if (connection === "open") {
       reconnectDelay = 3000; // reset backoff on successful connection
@@ -312,7 +393,12 @@ async function sendPixButtonMessage(jid, pix) {
 }
 
 // Start WhatsApp socket connection
-connectToWhatsApp().catch(err => console.error("Error in Baileys startup:", err));
+connectToWhatsApp().catch((err) => {
+  console.error("Error in Baileys startup:", err);
+  if (!isResetting) {
+    scheduleReconnect(reconnectDelay);
+  }
+});
 
 // Start HTTP server on port 3529
 const server = http.createServer(async (req, res) => {
@@ -332,7 +418,13 @@ const server = http.createServer(async (req, res) => {
 
   if (pathname === "/status" && req.method === "GET") {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ status: connectionStatus, qr: lastQr }));
+    res.end(
+      JSON.stringify({
+        status: connectionStatus,
+        qr: lastQr,
+        waVersion: currentWaVersion ? currentWaVersion.join(".") : null,
+      })
+    );
     return;
   }
 
@@ -340,6 +432,8 @@ const server = http.createServer(async (req, res) => {
     try {
       // Signal all active loops to stop
       isResetting = true;
+      connectionGeneration++;
+      clearReconnectTimer();
       connectionStatus = "disconnected";
       lastQr = null;
 
@@ -355,7 +449,7 @@ const server = http.createServer(async (req, res) => {
       // Re-enable connection and start fresh (reset backoff too)
       reconnectDelay = 3000;
       isResetting = false;
-      setTimeout(connectToWhatsApp, 500);
+      scheduleReconnect(500);
 
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ success: true }));
