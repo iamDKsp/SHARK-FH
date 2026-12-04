@@ -1,17 +1,43 @@
 import { prisma } from "@/lib/db";
-import { hojeEmBrasilia } from "@/lib/dateUtils";
+import { hojeEmBrasilia, toDateIsoBrasilia } from "@/lib/dateUtils";
 import FaturamentoView, {
+  type AbaFiltro,
+  type EmprestimoSaida,
   type LancamentoFaturamento,
+  type PeriodoKey,
   type PotencialMensal,
 } from "./FaturamentoView";
 
 export const revalidate = 0;
 
-export default async function FaturamentoPage() {
+const PERIODOS_VALIDOS: PeriodoKey[] = [
+  "hoje",
+  "7d",
+  "30d",
+  "mes_atual",
+  "mes_passado",
+  "mes_especifico",
+  "personalizado",
+];
+
+const ABAS_VALIDAS: AbaFiltro[] = [
+  "todos",
+  "renovacoes",
+  "diarias",
+  "parcelas",
+  "emprestados",
+];
+
+export default async function FaturamentoPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ periodo?: string; aba?: string; mes?: string }>;
+}) {
+  const params = await searchParams;
   const hojeUTC = hojeEmBrasilia();
   const hojeStr = `${hojeUTC.getUTCFullYear()}-${String(hojeUTC.getUTCMonth() + 1).padStart(2, "0")}-${String(hojeUTC.getUTCDate()).padStart(2, "0")}`;
 
-  const [parcelasPagas, emprestimosAtivos] = await Promise.all([
+  const [parcelasPagas, emprestimosAtivos, todosEmprestimos] = await Promise.all([
     prisma.parcela.findMany({
       where: {
         status: {
@@ -62,6 +88,30 @@ export default async function FaturamentoPage() {
         },
       },
     }),
+    prisma.emprestimo.findMany({
+      select: {
+        id: true,
+        valor_emprestado: true,
+        taxa_juros: true,
+        tipo_pagamento: true,
+        status: true,
+        data_inicio: true,
+        criado_em: true,
+        cliente: {
+          select: {
+            id: true,
+            nome: true,
+          },
+        },
+        parceiro: {
+          select: {
+            id: true,
+            nome: true,
+          },
+        },
+      },
+      orderBy: [{ data_inicio: "desc" }, { criado_em: "desc" }],
+    }),
   ]);
 
   // 1. Previsão mensal ("se todos os ativos renovarem + pagarem a parcela do mês")
@@ -108,8 +158,7 @@ export default async function FaturamentoPage() {
   // 2. Histórico real de recebimentos (renovações, parcelas/quitações e diárias de atraso)
   const toIsoDate = (d: Date | null | undefined) => {
     if (!d) return hojeStr;
-    const dt = new Date(d);
-    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+    return toDateIsoBrasilia(d);
   };
 
   const lancamentos: LancamentoFaturamento[] = parcelasPagas.map((p) => {
@@ -133,11 +182,41 @@ export default async function FaturamentoPage() {
     };
   });
 
+  // 3. Capital emprestado (saídas de capital puro, independente se o contrato já foi quitado)
+  const emprestimosSaida: EmprestimoSaida[] = todosEmprestimos.map((e) => ({
+    id: e.id,
+    clienteId: e.cliente.id,
+    clienteNome: e.cliente.nome,
+    parceiroNome: e.parceiro?.nome ?? null,
+    valorEmprestado: Number(e.valor_emprestado),
+    taxaJuros: Number(e.taxa_juros),
+    tipoPagamento: e.tipo_pagamento,
+    status: e.status,
+    dataInicio: toIsoDate(e.data_inicio ?? e.criado_em),
+  }));
+
+  const initialPeriodo: PeriodoKey = PERIODOS_VALIDOS.includes(params?.periodo as PeriodoKey)
+    ? (params.periodo as PeriodoKey)
+    : "mes_atual";
+
+  const initialAba: AbaFiltro = ABAS_VALIDAS.includes(params?.aba as AbaFiltro)
+    ? (params.aba as AbaFiltro)
+    : "todos";
+
+  const initialMes =
+    typeof params?.mes === "string" && /^\d{4}-\d{2}$/.test(params.mes)
+      ? params.mes
+      : hojeStr.slice(0, 7);
+
   return (
     <FaturamentoView
       hojeStr={hojeStr}
       potencial={potencial}
       lancamentos={lancamentos}
+      emprestimosSaida={emprestimosSaida}
+      initialPeriodo={initialPeriodo}
+      initialAba={initialAba}
+      initialMes={initialMes}
     />
   );
 }

@@ -49,6 +49,8 @@ export async function createEmprestimo(formData: FormData) {
 
   revalidatePath("/emprestimos");
   revalidatePath("/clientes");
+  revalidatePath("/faturamento");
+  revalidatePath("/");
   if (novoEmprestimoId) {
     revalidatePath(`/emprestimos/${novoEmprestimoId}`);
   }

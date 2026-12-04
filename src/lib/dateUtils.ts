@@ -33,3 +33,26 @@ export function hojeEmBrasilia(): Date {
 
   return new Date(Date.UTC(year, month, day));
 }
+
+/**
+ * Converte uma data do banco para "YYYY-MM-DD".
+ * - Datas salvas como meia-noite UTC (`@db.Date` ou `new Date("YYYY-MM-DD")`) preservam os componentes UTC.
+ * - Timestamps reais (ex.: `@default(now())`) usam o fuso de Brasília (`America/Sao_Paulo`).
+ */
+export function toDateIsoBrasilia(data: Date | string): string {
+  const dt = new Date(data);
+  if (
+    dt.getUTCHours() === 0 &&
+    dt.getUTCMinutes() === 0 &&
+    dt.getUTCSeconds() === 0 &&
+    dt.getUTCMilliseconds() === 0
+  ) {
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  }
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(dt);
+}

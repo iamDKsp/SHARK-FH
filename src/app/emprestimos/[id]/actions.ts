@@ -558,6 +558,8 @@ export async function deleteLoan(id: string) {
   revalidatePath("/emprestimos");
   revalidatePath("/clientes");
   revalidatePath("/cobrancas");
+  revalidatePath("/faturamento");
+  revalidatePath("/");
   return { success: true, redirectUrl: "/emprestimos" };
 }
 
@@ -876,6 +878,8 @@ export async function updateEmprestimo(emprestimoId: string, formData: FormData)
   revalidatePath(`/emprestimos/${emprestimoId}`);
   revalidatePath("/emprestimos");
   revalidatePath("/clientes");
+  revalidatePath("/faturamento");
+  revalidatePath("/");
   return { success: true, redirectUrl: `/emprestimos/${emprestimoId}` };
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   TrendingUp,
@@ -12,6 +12,9 @@ import {
   Sparkles,
   ArrowUpRight,
   CheckCircle2,
+  HandCoins,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 
 export interface LancamentoFaturamento {
@@ -28,6 +31,18 @@ export interface LancamentoFaturamento {
   valorTotal: number;
 }
 
+export interface EmprestimoSaida {
+  id: string;
+  clienteId: string;
+  clienteNome: string;
+  parceiroNome: string | null;
+  valorEmprestado: number;
+  taxaJuros: number;
+  tipoPagamento: string;
+  status: string;
+  dataInicio: string; // YYYY-MM-DD
+}
+
 export interface PotencialMensal {
   jurosRenovacaoTotal: number;
   countRolagem: number;
@@ -38,8 +53,46 @@ export interface PotencialMensal {
   totalRecorrenteMes: number;
 }
 
-type PeriodoKey = "hoje" | "7d" | "30d" | "mes_atual" | "mes_passado" | "personalizado";
-type AbaFiltro = "todos" | "renovacoes" | "diarias" | "parcelas";
+export type PeriodoKey =
+  | "hoje"
+  | "7d"
+  | "30d"
+  | "mes_atual"
+  | "mes_passado"
+  | "mes_especifico"
+  | "personalizado";
+
+export type AbaFiltro = "todos" | "renovacoes" | "diarias" | "parcelas" | "emprestados";
+
+const MESES_PT = [
+  "Janeiro",
+  "Fevereiro",
+  "Março",
+  "Abril",
+  "Maio",
+  "Junho",
+  "Julho",
+  "Agosto",
+  "Setembro",
+  "Outubro",
+  "Novembro",
+  "Dezembro",
+];
+
+const MESES_CURTOS = [
+  "Jan",
+  "Fev",
+  "Mar",
+  "Abr",
+  "Mai",
+  "Jun",
+  "Jul",
+  "Ago",
+  "Set",
+  "Out",
+  "Nov",
+  "Dez",
+];
 
 function formatBRL(v: number) {
   return new Intl.NumberFormat("pt-BR", {
@@ -69,20 +122,74 @@ function getMonthBounds(iso: string, offsetMonths = 0): { inicio: string; fim: s
   return { inicio: fmt(first), fim: fmt(last) };
 }
 
+function getMonthBoundsFromYm(ym: string): { inicio: string; fim: string } {
+  const [y, m] = ym.split("-").map(Number);
+  if (!y || !m) return { inicio: "2000-01-01", fim: "2099-12-31" };
+  const first = new Date(Date.UTC(y, m - 1, 1));
+  const last = new Date(Date.UTC(y, m, 0));
+  const fmt = (dt: Date) =>
+    `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  return { inicio: fmt(first), fim: fmt(last) };
+}
+
+function shiftYm(ym: string, deltaMonths: number): string {
+  const [y, m] = ym.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + deltaMonths, 1));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function formatMonthLabel(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  if (!y || !m || m < 1 || m > 12) return ym;
+  return `${MESES_PT[m - 1]} de ${y}`;
+}
+
+function formatMonthShort(iso: string, offsetMonths = 0): string {
+  const [y, m] = iso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + offsetMonths, 1));
+  return MESES_CURTOS[dt.getUTCMonth()];
+}
+
+function statusEmprestimoBadge(status: string): { label: string; cls: string } {
+  if (status === "quitado") {
+    return { label: "Quitado", cls: "bg-slate-100 text-slate-600" };
+  }
+  if (status === "quitado_com_atraso") {
+    return { label: "Quitado c/ atraso", cls: "bg-amber-100 text-amber-800" };
+  }
+  if (status === "pausado") {
+    return { label: "Pausado", cls: "bg-yellow-100 text-yellow-800" };
+  }
+  return { label: "Ativo", cls: "bg-emerald-100 text-emerald-700" };
+}
+
 export default function FaturamentoView({
   hojeStr,
   potencial,
   lancamentos,
+  emprestimosSaida,
+  initialPeriodo = "mes_atual",
+  initialAba = "todos",
+  initialMes,
 }: {
   hojeStr: string;
   potencial: PotencialMensal;
   lancamentos: LancamentoFaturamento[];
+  emprestimosSaida: EmprestimoSaida[];
+  initialPeriodo?: PeriodoKey;
+  initialAba?: AbaFiltro;
+  initialMes?: string;
 }) {
-  const [periodo, setPeriodo] = useState<PeriodoKey>("30d");
-  const [dataInicioCustom, setDataInicioCustom] = useState(() => addDaysIso(hojeStr, -29));
+  const [periodo, setPeriodo] = useState<PeriodoKey>(initialPeriodo);
+  const [mesSelecionado, setMesSelecionado] = useState(() => initialMes || hojeStr.slice(0, 7));
+  const [dataInicioCustom, setDataInicioCustom] = useState(() => getMonthBounds(hojeStr, 0).inicio);
   const [dataFimCustom, setDataFimCustom] = useState(hojeStr);
-  const [aba, setAba] = useState<AbaFiltro>("todos");
+  const [aba, setAba] = useState<AbaFiltro>(initialAba);
   const [busca, setBusca] = useState("");
+  const extratoRef = useRef<HTMLDivElement>(null);
+
+  const mesAtualCurto = useMemo(() => formatMonthShort(hojeStr, 0), [hojeStr]);
+  const mesPassadoCurto = useMemo(() => formatMonthShort(hojeStr, -1), [hojeStr]);
 
   // Intervalo de datas ativo
   const { inicio, fim } = useMemo(() => {
@@ -91,11 +198,12 @@ export default function FaturamentoView({
     if (periodo === "30d") return { inicio: addDaysIso(hojeStr, -29), fim: hojeStr };
     if (periodo === "mes_atual") return getMonthBounds(hojeStr, 0);
     if (periodo === "mes_passado") return getMonthBounds(hojeStr, -1);
+    if (periodo === "mes_especifico") return getMonthBoundsFromYm(mesSelecionado);
     return {
       inicio: dataInicioCustom || "2000-01-01",
       fim: dataFimCustom || "2099-12-31",
     };
-  }, [periodo, hojeStr, dataInicioCustom, dataFimCustom]);
+  }, [periodo, hojeStr, mesSelecionado, dataInicioCustom, dataFimCustom]);
 
   // Recebido no mês atual (para comparar com o potencial mensal no card superior)
   const recebidoMesAtual = useMemo(() => {
@@ -113,14 +221,21 @@ export default function FaturamentoView({
     return { total, renovacoes, diarias };
   }, [lancamentos, hojeStr]);
 
-  // Lançamentos filtrados pelo período
+  // Lançamentos (entradas) filtrados pelo período
   const noPeriodo = useMemo(() => {
     return lancamentos.filter(
       (l) => l.dataPagamento >= inicio && l.dataPagamento <= fim
     );
   }, [lancamentos, inicio, fim]);
 
-  // Totais do período selecionado
+  // Empréstimos originados no período (só capital mandado pra rua)
+  const emprestimosNoPeriodo = useMemo(() => {
+    return emprestimosSaida.filter(
+      (e) => e.dataInicio >= inicio && e.dataInicio <= fim
+    );
+  }, [emprestimosSaida, inicio, fim]);
+
+  // Totais de recebimentos do período selecionado
   const resumo = useMemo(() => {
     let totalFaturado = 0;
     let totalRenovacoes = 0;
@@ -156,7 +271,43 @@ export default function FaturamentoView({
     };
   }, [noPeriodo]);
 
-  // Lista filtrada pela aba + busca
+  // Totais de capital emprestado (saídas) no período selecionado
+  const resumoCapital = useMemo(() => {
+    let totalCapital = 0;
+    let capitalProprio = 0;
+    let capitalParceiros = 0;
+    let qtdAtivos = 0;
+    let qtdQuitados = 0;
+    let qtdPausados = 0;
+
+    for (const e of emprestimosNoPeriodo) {
+      totalCapital += e.valorEmprestado;
+      if (e.parceiroNome) {
+        capitalParceiros += e.valorEmprestado;
+      } else {
+        capitalProprio += e.valorEmprestado;
+      }
+      if (e.status === "quitado" || e.status === "quitado_com_atraso") {
+        qtdQuitados++;
+      } else if (e.status === "pausado") {
+        qtdPausados++;
+      } else {
+        qtdAtivos++;
+      }
+    }
+
+    return {
+      totalCapital,
+      capitalProprio,
+      capitalParceiros,
+      qtd: emprestimosNoPeriodo.length,
+      qtdAtivos,
+      qtdQuitados,
+      qtdPausados,
+    };
+  }, [emprestimosNoPeriodo]);
+
+  // Lista de recebimentos filtrada pela aba + busca
   const listaFiltrada = useMemo(() => {
     const q = busca.trim().toLowerCase();
     return noPeriodo.filter((l) => {
@@ -168,10 +319,31 @@ export default function FaturamentoView({
     });
   }, [noPeriodo, aba, busca]);
 
+  // Lista de empréstimos (capital saído) filtrada pela busca
+  const emprestimosFiltrados = useMemo(() => {
+    const q = busca.trim().toLowerCase();
+    if (!q) return emprestimosNoPeriodo;
+    return emprestimosNoPeriodo.filter(
+      (e) =>
+        e.clienteNome.toLowerCase().includes(q) ||
+        (e.parceiroNome && e.parceiroNome.toLowerCase().includes(q))
+    );
+  }, [emprestimosNoPeriodo, busca]);
+
+  const totalEmprestimosFiltrados = useMemo(
+    () => emprestimosFiltrados.reduce((acc, e) => acc + e.valorEmprestado, 0),
+    [emprestimosFiltrados]
+  );
+
   const pctPotencial =
     potencial.totalRecorrenteMes > 0
       ? Math.min(100, Math.round((recebidoMesAtual.total / potencial.totalRecorrenteMes) * 100))
       : 0;
+
+  const abrirAbaEmprestados = () => {
+    setAba("emprestados");
+    extratoRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
 
   return (
     <div className="space-y-6 w-full max-w-7xl 2xl:max-w-[1600px] mx-auto px-1 pb-10 text-zinc-900">
@@ -181,14 +353,14 @@ export default function FaturamentoView({
           <div className="flex items-center gap-2 mb-1">
             <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             <span className="text-xs font-black text-emerald-600 uppercase tracking-widest">
-              Controle de Caixa &amp; Juros
+              Controle de Caixa, Capital &amp; Juros
             </span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
             Faturamento
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            Acompanhe previsões de renovação, juros recebidos, parcelas e diárias de atraso pagas a mais.
+            Acompanhe capital emprestado por mês, previsões de renovação, juros recebidos, parcelas e diárias de atraso.
           </p>
         </div>
       </div>
@@ -261,13 +433,13 @@ export default function FaturamentoView({
         </div>
       </div>
 
-      {/* ── BLOCO 2: FILTRO DE PERÍODO DO FATURAMENTO REALIZADO ── */}
+      {/* ── BLOCO 2: FILTRO DE PERÍODO (RECEBIDOS E CAPITAL EMPRESTADO) ── */}
       <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Calendar className="w-4 h-4 text-emerald-600" />
             <span className="text-xs font-black uppercase tracking-wider text-slate-500">
-              Período Realizado
+              Período de Análise
             </span>
           </div>
           <span className="text-xs font-bold text-slate-500">
@@ -278,11 +450,12 @@ export default function FaturamentoView({
         <div className="flex flex-wrap gap-1.5">
           {(
             [
+              { id: "mes_atual", label: `Este mês (${mesAtualCurto})` },
+              { id: "mes_passado", label: `Mês passado (${mesPassadoCurto})` },
+              { id: "mes_especifico", label: "Escolher mês" },
               { id: "hoje", label: "Hoje" },
               { id: "7d", label: "7 dias" },
               { id: "30d", label: "Últimos 30 dias" },
-              { id: "mes_atual", label: "Este mês" },
-              { id: "mes_passado", label: "Mês passado" },
               { id: "personalizado", label: "Personalizado" },
             ] as { id: PeriodoKey; label: string }[]
           ).map((p) => (
@@ -300,6 +473,37 @@ export default function FaturamentoView({
             </button>
           ))}
         </div>
+
+        {periodo === "mes_especifico" && (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setMesSelecionado((m) => shiftYm(m, -1))}
+              aria-label="Mês anterior"
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <input
+              type="month"
+              value={mesSelecionado}
+              onChange={(e) => e.target.value && setMesSelecionado(e.target.value)}
+              aria-label="Selecionar mês"
+              className="bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800"
+            />
+            <button
+              type="button"
+              onClick={() => setMesSelecionado((m) => shiftYm(m, 1))}
+              aria-label="Próximo mês"
+              className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+            <span className="text-xs font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-xl">
+              {formatMonthLabel(mesSelecionado)}
+            </span>
+          </div>
+        )}
 
         {periodo === "personalizado" && (
           <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 pt-1">
@@ -325,10 +529,76 @@ export default function FaturamentoView({
         )}
       </div>
 
-      {/* ── BLOCO 3: 4 CARDS KPI DO PERÍODO REALIZADO ── */}
+      {/* ── BLOCO 2B: CAPITAL EMPRESTADO NO PERÍODO (SÓ CAPITAL / MANDADO PRA RUA) ── */}
+      <button
+        type="button"
+        onClick={abrirAbaEmprestados}
+        className={`w-full text-left bg-gradient-to-r from-indigo-50/90 via-white to-white border rounded-2xl p-5 shadow-sm transition-all cursor-pointer hover:shadow-md ${
+          aba === "emprestados"
+            ? "border-indigo-500 ring-2 ring-indigo-500/20"
+            : "border-indigo-200"
+        }`}
+      >
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="w-8 h-8 rounded-xl bg-indigo-100 flex items-center justify-center shrink-0">
+                <HandCoins className="w-4 h-4 text-indigo-700" />
+              </div>
+              <span className="text-xs font-black uppercase tracking-widest text-indigo-700">
+                Capital Emprestado no Período
+              </span>
+              <span className="text-[10px] font-black uppercase tracking-wider bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full">
+                Só capital · sem juros
+              </span>
+            </div>
+            <div className="text-2xl sm:text-3xl font-black text-indigo-950 leading-none pt-1 tabular-nums">
+              {formatBRL(resumoCapital.totalCapital)}
+            </div>
+            <p className="text-xs text-slate-500 font-medium">
+              {resumoCapital.qtd}{" "}
+              {resumoCapital.qtd === 1 ? "empréstimo mandado pra rua" : "empréstimos mandados pra rua"} de{" "}
+              <strong className="text-slate-700">{formatDateBr(inicio)}</strong> até{" "}
+              <strong className="text-slate-700">{formatDateBr(fim)}</strong>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 md:justify-end">
+            {resumoCapital.capitalParceiros > 0 && (
+              <>
+                <span className="text-[11px] font-bold bg-white border border-slate-200 text-slate-700 px-3 py-1.5 rounded-xl">
+                  Próprio: <strong className="text-slate-900">{formatBRL(resumoCapital.capitalProprio)}</strong>
+                </span>
+                <span className="text-[11px] font-bold bg-violet-50 border border-violet-200 text-violet-700 px-3 py-1.5 rounded-xl">
+                  Parceiros: <strong>{formatBRL(resumoCapital.capitalParceiros)}</strong>
+                </span>
+              </>
+            )}
+            {resumoCapital.qtd > 0 && (
+              <span className="text-[11px] font-bold bg-white border border-slate-200 text-slate-600 px-3 py-1.5 rounded-xl">
+                {resumoCapital.qtdAtivos} {resumoCapital.qtdAtivos === 1 ? "ativo" : "ativos"}
+                {resumoCapital.qtdQuitados > 0 && ` · ${resumoCapital.qtdQuitados} ${resumoCapital.qtdQuitados === 1 ? "quitado" : "quitados"}`}
+                {resumoCapital.qtdPausados > 0 && ` · ${resumoCapital.qtdPausados} ${resumoCapital.qtdPausados === 1 ? "pausado" : "pausados"}`}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1 text-xs font-black text-indigo-700 bg-indigo-100/80 px-3 py-1.5 rounded-xl">
+              Ver lista
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </span>
+          </div>
+        </div>
+      </button>
+
+      {/* ── BLOCO 3: 4 CARDS KPI DE ENTRADAS DO PERÍODO REALIZADO ── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Total Faturado */}
-        <div className="bg-white border border-emerald-200 rounded-2xl p-5 shadow-sm">
+        <button
+          type="button"
+          onClick={() => setAba("todos")}
+          className={`text-left bg-white border rounded-2xl p-5 shadow-sm transition-all cursor-pointer hover:shadow-md ${
+            aba === "todos" ? "border-emerald-500 ring-2 ring-emerald-500/20" : "border-emerald-200"
+          }`}
+        >
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-black uppercase tracking-widest text-emerald-600">
               Total Faturado
@@ -343,7 +613,7 @@ export default function FaturamentoView({
           <p className="text-xs text-slate-400 mt-2 font-medium">
             {noPeriodo.length} {noPeriodo.length === 1 ? "recebimento" : "recebimentos"} no período
           </p>
-        </div>
+        </button>
 
         {/* Só Renovações (Juros) */}
         <button
@@ -419,16 +689,17 @@ export default function FaturamentoView({
       </div>
 
       {/* ── BLOCO 4: EXTRATO DETALHADO EM ABAS ── */}
-      <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      <div ref={extratoRef} className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
         <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           {/* Abas */}
           <div className="flex flex-wrap gap-1.5">
             {(
               [
-                { id: "todos", label: `Tudo (${noPeriodo.length})` },
+                { id: "todos", label: `Recebimentos (${noPeriodo.length})` },
                 { id: "renovacoes", label: `Renovações (${resumo.qtdRenovacoes})` },
                 { id: "diarias", label: `Diárias de Atraso (${resumo.qtdDiarias})` },
                 { id: "parcelas", label: `Parcelas / Quitações (${resumo.qtdParcelas})` },
+                { id: "emprestados", label: `Capital Emprestado (${emprestimosNoPeriodo.length})` },
               ] as { id: AbaFiltro; label: string }[]
             ).map((t) => (
               <button
@@ -437,8 +708,12 @@ export default function FaturamentoView({
                 onClick={() => setAba(t.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                   aba === t.id
-                    ? "bg-slate-900 text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                    ? t.id === "emprestados"
+                      ? "bg-indigo-600 text-white"
+                      : "bg-slate-900 text-white"
+                    : t.id === "emprestados"
+                      ? "bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                 }`}
               >
                 {t.label}
@@ -453,14 +728,88 @@ export default function FaturamentoView({
               type="text"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder="Buscar cliente..."
+              placeholder={aba === "emprestados" ? "Buscar cliente ou parceiro..." : "Buscar cliente..."}
               className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
             />
           </div>
         </div>
 
         {/* Lista */}
-        {listaFiltrada.length === 0 ? (
+        {aba === "emprestados" ? (
+          emprestimosFiltrados.length === 0 ? (
+            <div className="p-10 text-center space-y-2">
+              <HandCoins className="w-8 h-8 text-slate-300 mx-auto" />
+              <p className="text-sm font-bold text-slate-500">
+                Nenhum empréstimo encontrado neste período.
+              </p>
+              <p className="text-xs text-slate-400">
+                Todo empréstimo com data de início entre {formatDateBr(inicio)} e {formatDateBr(fim)} aparece aqui somando somente o capital.
+              </p>
+            </div>
+          ) : (
+            <>
+              {busca.trim() !== "" && (
+                <div className="px-4 py-2.5 bg-indigo-50/70 border-b border-indigo-100 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-indigo-800">
+                    {emprestimosFiltrados.length} {emprestimosFiltrados.length === 1 ? "empréstimo filtrado" : "empréstimos filtrados"}
+                  </span>
+                  <span className="font-black text-indigo-900 tabular-nums">
+                    Total filtrado: {formatBRL(totalEmprestimosFiltrados)}
+                  </span>
+                </div>
+              )}
+              <div className="divide-y divide-slate-100">
+                {emprestimosFiltrados.map((emp) => {
+                  const st = statusEmprestimoBadge(emp.status);
+                  return (
+                    <Link
+                      key={emp.id}
+                      href={`/emprestimos/${emp.id}`}
+                      className="flex items-center justify-between gap-3 px-4 py-3.5 hover:bg-slate-50/80 transition-colors group"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-slate-900 truncate group-hover:text-indigo-700 transition-colors">
+                            {emp.clienteNome}
+                          </span>
+                          <span className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full ${st.cls}`}>
+                            {st.label}
+                          </span>
+                          {emp.parceiroNome && (
+                            <span className="text-[10px] font-black uppercase tracking-wider bg-violet-100 text-violet-700 px-2 py-0.5 rounded-full">
+                              Parceiro: {emp.parceiroNome}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5 flex items-center gap-2 flex-wrap">
+                          <span>Emprestado em {formatDateBr(emp.dataInicio)}</span>
+                          {emp.taxaJuros > 0 && (
+                            <>
+                              <span>•</span>
+                              <span>Taxa: {emp.taxaJuros}%</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 text-right">
+                        <div>
+                          <div className="text-sm sm:text-base font-black tabular-nums text-indigo-700">
+                            {formatBRL(emp.valorEmprestado)}
+                          </div>
+                          <div className="text-[10px] text-slate-400 font-semibold">
+                            Só capital
+                          </div>
+                        </div>
+                        <ArrowUpRight className="w-4 h-4 text-slate-300 group-hover:text-indigo-600 transition-colors" />
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </>
+          )
+        ) : listaFiltrada.length === 0 ? (
           <div className="p-10 text-center space-y-2">
             <CheckCircle2 className="w-8 h-8 text-slate-300 mx-auto" />
             <p className="text-sm font-bold text-slate-500">

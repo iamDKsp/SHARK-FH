@@ -13,11 +13,12 @@ import {
   Clock3,
   CheckCircle2,
   Target,
+  HandCoins,
 } from "lucide-react";
 import Link from "next/link";
 import { ProjecaoBarChart } from "@/components/ProjecaoBarChart";
 import { CarteiraPieChart } from "@/components/CarteiraPieChart";
-import { hojeEmBrasilia } from "@/lib/dateUtils";
+import { hojeEmBrasilia, toDateIsoBrasilia } from "@/lib/dateUtils";
 import { obterConfiguracoesSistema } from "@/app/configuracoes/actions";
 
 export const revalidate = 0;
@@ -46,8 +47,8 @@ export default async function DashboardPage() {
   const limite7DiasUTC = new Date(hojeUTC);
   limite7DiasUTC.setUTCDate(hojeUTC.getUTCDate() + 7);
 
-  // Buscar empréstimos ATIVOS e QUITADOS simultaneamente para maior velocidade (Promise.all)
-  const [emprestimosAtivos, emprestimosQuitados] = await Promise.all([
+  // Buscar empréstimos ATIVOS, QUITADOS e todos os registros de capital (para "Emprestado no Mês")
+  const [emprestimosAtivos, emprestimosQuitados, emprestimosCapital] = await Promise.all([
     prisma.emprestimo.findMany({
       where: { status: "ativo" },
       include: { cliente: true, parcelas: true, parceiro: true },
@@ -56,8 +57,56 @@ export default async function DashboardPage() {
     prisma.emprestimo.findMany({
       where: { status: "quitado" },
       include: { parcelas: true, parceiro: true },
-    })
+    }),
+    prisma.emprestimo.findMany({
+      select: {
+        valor_emprestado: true,
+        data_inicio: true,
+        criado_em: true,
+      },
+    }),
   ]);
+
+  // ────────────────────────────────────────────────────────
+  // CAPITAL EMPRESTADO NO MÊS ATUAL E MÊS PASSADO (SÓ CAPITAL)
+  // ────────────────────────────────────────────────────────
+  const fmtIsoUTC = (d: Date) =>
+    `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+  const mesAtualFim = new Date(Date.UTC(hojeUTC.getUTCFullYear(), hojeUTC.getUTCMonth() + 1, 0));
+  const mesPassadoInicio = new Date(Date.UTC(hojeUTC.getUTCFullYear(), hojeUTC.getUTCMonth() - 1, 1));
+  const mesPassadoFim = new Date(Date.UTC(hojeUTC.getUTCFullYear(), hojeUTC.getUTCMonth(), 0));
+
+  const mesAtualInicioIso = fmtIsoUTC(mesAtualInicio);
+  const mesAtualFimIso = fmtIsoUTC(mesAtualFim);
+  const mesPassadoInicioIso = fmtIsoUTC(mesPassadoInicio);
+  const mesPassadoFimIso = fmtIsoUTC(mesPassadoFim);
+
+  let capitalEmprestadoMesAtual = 0;
+  let qtdEmprestadosMesAtual = 0;
+  let capitalEmprestadoMesPassado = 0;
+  let qtdEmprestadosMesPassado = 0;
+
+  for (const emp of emprestimosCapital) {
+    const inicioIso = toDateIsoBrasilia(emp.data_inicio ?? emp.criado_em);
+    const capital = Number(emp.valor_emprestado);
+    if (inicioIso >= mesAtualInicioIso && inicioIso <= mesAtualFimIso) {
+      capitalEmprestadoMesAtual += capital;
+      qtdEmprestadosMesAtual++;
+    } else if (inicioIso >= mesPassadoInicioIso && inicioIso <= mesPassadoFimIso) {
+      capitalEmprestadoMesPassado += capital;
+      qtdEmprestadosMesPassado++;
+    }
+  }
+
+  const capitalizar = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+  const nomeMesAtual = capitalizar(
+    mesAtualInicio.toLocaleDateString("pt-BR", { month: "long", timeZone: "UTC" })
+  );
+  const nomeMesPassado = capitalizar(
+    mesPassadoInicio.toLocaleDateString("pt-BR", { month: "long", timeZone: "UTC" })
+  );
+  const mesAtualNum = String(mesAtualInicio.getUTCMonth() + 1).padStart(2, "0");
+  const ultimoDiaMesAtual = String(mesAtualFim.getUTCDate()).padStart(2, "0");
 
   // ────────────────────────────────────────────────────────
   // MÉTRICAS DE CARTEIRA ATIVA
@@ -380,8 +429,8 @@ export default async function DashboardPage() {
         </div>
       </div>
 
-      {/* ── ROW 1: CAPITAL + A RECEBER ── */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+      {/* ── ROW 1: CAPITAL EM CAMPO + EMPRESTADO NO MÊS + A RECEBER ── */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
 
         {/* Capital em Campo */}
         <Link href="/emprestimos" className="relative overflow-hidden bg-white card-accent border border-zinc-200 rounded-2xl p-5 shadow-sm hover:shadow-md hover:-translate-y-0.5 transition-all group cursor-pointer active:scale-[0.98]">
@@ -406,8 +455,49 @@ export default async function DashboardPage() {
           <div className="absolute -bottom-4 -right-4 w-20 h-20 rounded-full bg-zinc-100/50 group-hover:scale-110 transition-transform duration-500 pointer-events-none" />
         </Link>
 
+        {/* Emprestado no Mês (Só Capital) */}
+        <div className="relative overflow-hidden bg-white border border-indigo-200 rounded-2xl p-5 shadow-sm hover:shadow-indigo-500/10 hover:shadow-lg hover:-translate-y-0.5 transition-all flex flex-col justify-between">
+          <Link href="/faturamento?periodo=mes_atual&aba=emprestados" className="block group">
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-xs sm:text-sm font-black uppercase tracking-widest text-indigo-600">
+                Emprestado · {nomeMesAtual}
+              </span>
+              <div className="w-8 h-8 rounded-xl bg-indigo-50 flex items-center justify-center group-hover:bg-indigo-100 transition-colors shrink-0">
+                <HandCoins className="w-4 h-4 text-indigo-600" />
+              </div>
+            </div>
+            <div className="text-2xl sm:text-3xl font-black tracking-tight text-indigo-700 leading-none break-words">
+              {formatBRL(capitalEmprestadoMesAtual)}
+            </div>
+            <div className="mt-2.5 text-xs text-zinc-400 flex items-center justify-between gap-2">
+              <span>
+                Só capital · {qtdEmprestadosMesAtual}{" "}
+                {qtdEmprestadosMesAtual === 1 ? "contrato" : "contratos"} (01/{mesAtualNum} a {ultimoDiaMesAtual}/{mesAtualNum})
+              </span>
+              <ArrowUpRight className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 transition-opacity text-indigo-500 shrink-0" />
+            </div>
+          </Link>
+          <Link
+            href="/faturamento?periodo=mes_passado&aba=emprestados"
+            className="mt-3 pt-2.5 border-t border-indigo-100 flex items-center justify-between gap-2 text-xs text-slate-500 hover:text-indigo-700 transition-colors group"
+          >
+            <span className="truncate">
+              {nomeMesPassado}:{" "}
+              <strong className="font-bold text-slate-700 group-hover:text-indigo-700">
+                {formatBRL(capitalEmprestadoMesPassado)}
+              </strong>{" "}
+              <span className="text-slate-400">({qtdEmprestadosMesPassado})</span>
+            </span>
+            <span className="text-[11px] font-bold text-indigo-600 shrink-0 inline-flex items-center gap-0.5">
+              Ver mês
+              <ArrowUpRight className="w-3 h-3" />
+            </span>
+          </Link>
+          <div className="absolute -bottom-4 -right-4 w-20 h-20 rounded-full bg-indigo-50/50 pointer-events-none" />
+        </div>
+
         {/* Total a Receber */}
-        <Link href="/emprestimos" className="relative overflow-hidden bg-white border border-emerald-200 rounded-2xl p-5 shadow-sm hover:shadow-emerald-500/10 hover:shadow-lg hover:-translate-y-0.5 transition-all group cursor-pointer active:scale-[0.98]">
+        <Link href="/emprestimos" className="relative overflow-hidden bg-white border border-emerald-200 rounded-2xl p-5 shadow-sm hover:shadow-emerald-500/10 hover:shadow-lg hover:-translate-y-0.5 transition-all group cursor-pointer active:scale-[0.98] sm:col-span-2 lg:col-span-1">
           <div className="flex items-center justify-between mb-4">
             <span className="text-xs sm:text-sm font-black uppercase tracking-widest text-emerald-600">A Receber</span>
             <div className="w-8 h-8 rounded-xl bg-emerald-50 flex items-center justify-center group-hover:bg-emerald-100 transition-colors">

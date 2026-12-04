@@ -88,6 +88,9 @@ const VARS_COBRANCA_AVISTA: VariavelId[] = [
   "valor_emprestado", "valor_renovacao", "dias_atraso", "saldo_restante", "empresa",
 ];
 
+const RODAPE_PIX_CLIENTE =
+  "Chave pix cnpj\n\n54.240.232.0001.46\n\nFh soluções empresariais\nBanco Santander";
+
 export const MENSAGENS: MensagemDef[] = [
   // ── Cobranças · Parcelado ──
   {
@@ -96,7 +99,7 @@ export const MENSAGENS: MensagemDef[] = [
     titulo: "Atrasado / Vencido · Parcelado",
     descricao: "Parcela de empréstimo parcelado que já venceu.",
     textoPadrao:
-      "Olá, {nome}! Notamos que a parcela nº {num} no valor de {valor} do seu empréstimo está pendente (venceu em {data}). Por favor, regularize o quanto antes.",
+      `Seu vencimento está em atraso!! (venceu em {data})\n\nOcorrendo juros diário de 50R$\n\nParcela nº {num} no valor de {valor}\n\n${RODAPE_PIX_CLIENTE}`,
     variaveis: VARS_COBRANCA_PARCELADO,
     padraoAtivo: true,
     podeDesativar: false,
@@ -107,7 +110,7 @@ export const MENSAGENS: MensagemDef[] = [
     titulo: "Vencendo hoje · Parcelado",
     descricao: "Parcela de empréstimo parcelado que vence hoje.",
     textoPadrao:
-      "Olá, {nome}! Passando para lembrar que hoje ({data}) vence a sua parcela nº {num} no valor de {valor}. Caso já tenha pago, por favor desconsidere.",
+      `Vencimento hoje ({data}) !!\n\nParcela nº {num} no valor de {valor}\n\n${RODAPE_PIX_CLIENTE}`,
     variaveis: VARS_COBRANCA_PARCELADO,
     padraoAtivo: true,
     podeDesativar: false,
@@ -118,7 +121,7 @@ export const MENSAGENS: MensagemDef[] = [
     titulo: "A vencer (lembrete) · Parcelado",
     descricao: "Parcela de empréstimo parcelado que vence nos próximos 3 dias.",
     textoPadrao:
-      "Olá, {nome}! Lembrete: a sua parcela nº {num} no valor de {valor} vencerá em breve, no dia {data}.",
+      `Vencimento em breve ({data}) !!\n\nParcela nº {num} no valor de {valor}\n\n${RODAPE_PIX_CLIENTE}`,
     variaveis: VARS_COBRANCA_PARCELADO,
     padraoAtivo: true,
     podeDesativar: false,
@@ -130,7 +133,7 @@ export const MENSAGENS: MensagemDef[] = [
     titulo: "Atrasado / Vencido · À vista",
     descricao: "Empréstimo à vista (parcela única) que já venceu.",
     textoPadrao:
-      "Olá, {nome}! Notamos que o pagamento de {valor} do seu empréstimo está pendente (venceu em {data}). Por favor, regularize o quanto antes.",
+      `Seu vencimento está em atraso!! (venceu em {data})\n\nOcorrendo juros diário de 50R$\n\nQuitação {valor} ou juros {valor_renovacao} pra renovar\n\n${RODAPE_PIX_CLIENTE}`,
     variaveis: VARS_COBRANCA_AVISTA,
     padraoAtivo: true,
     podeDesativar: false,
@@ -141,7 +144,7 @@ export const MENSAGENS: MensagemDef[] = [
     titulo: "Vencendo hoje · À vista",
     descricao: "Empréstimo à vista (parcela única) que vence hoje.",
     textoPadrao:
-      "Olá, {nome}! Passando para lembrar que hoje ({data}) vence o pagamento de {valor} do seu empréstimo. Caso já tenha pago, por favor desconsidere.",
+      `Vencimento hoje ({data}) !!\n\nQuitação {valor} ou juros {valor_renovacao} pra renovar\n\n${RODAPE_PIX_CLIENTE}`,
     variaveis: VARS_COBRANCA_AVISTA,
     padraoAtivo: true,
     podeDesativar: false,
@@ -152,7 +155,7 @@ export const MENSAGENS: MensagemDef[] = [
     titulo: "A vencer (lembrete) · À vista",
     descricao: "Empréstimo à vista (parcela única) que vence nos próximos 3 dias.",
     textoPadrao:
-      "Olá, {nome}! Lembrete: o pagamento de {valor} do seu empréstimo vencerá em breve, no dia {data}.",
+      `Vencimento em breve ({data}) !!\n\nQuitação {valor} ou juros {valor_renovacao} pra renovar\n\n${RODAPE_PIX_CLIENTE}`,
     variaveis: VARS_COBRANCA_AVISTA,
     padraoAtivo: true,
     podeDesativar: false,

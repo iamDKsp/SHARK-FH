@@ -130,12 +130,21 @@ export async function resolverTemplate(
   return resolverTemplateSync(chave, pre ?? (await carregarTemplates()));
 }
 
-/** Remove parágrafos que oferecem renovação (usado em empréstimos parcelados ou sem juros). */
+/** Remove ofertas de renovação (usado em empréstimos parcelados ou sem juros). */
 export function removerBlocoRenovacao(texto: string): string {
   return texto
     .split(/\n\s*\n/)
+    .map((bloco) => {
+      if (bloco.includes("{valor}") && bloco.includes("{valor_renovacao}")) {
+        return bloco
+          .replace(/\s*ou\s+juros\s+\{valor_renovacao\}(?:\s+pra\s+renovar|\s+para\s+renovar)?/gi, "")
+          .trim();
+      }
+      return bloco;
+    })
     .filter(
       (bloco) =>
+        bloco.length > 0 &&
         !bloco.includes("{valor_renovacao}") &&
         !/renova[cç][aã]o\s+do\s+empr[eé]stimo/i.test(bloco)
     )
@@ -318,6 +327,7 @@ export function renderizarComTemplates(
     ehParcelado || !valorRenovStr || /^R\$\s*0([.,]0+)?$/.test(valorRenovStr);
 
   const textoPrincipalBase = semRenovacao ? removerBlocoRenovacao(tpl.texto) : tpl.texto;
+  const principalJaTemRenovacao = !semRenovacao && textoPrincipalBase.includes("{valor_renovacao}");
   const principal = renderizar(textoPrincipalBase, contexto);
   let texto = principal.texto;
   const vazias = [...principal.vazias];
@@ -328,10 +338,12 @@ export function renderizarComTemplates(
     const semPix = !contexto.pix_chave;
     // Sem chave Pix cadastrada, o rodapé não pode sair (ficaria "Pix: " vazio).
     if (rodapeTpl.ativo && !(usaPix && semPix)) {
-      // Se o empréstimo é parcelado ou não tem juros/renovação (> 0), remove o bloco que oferece renovação
-      const textoRodapeBase = semRenovacao
-        ? removerBlocoRenovacao(rodapeTpl.texto)
-        : rodapeTpl.texto;
+      // Se o empréstimo não permite renovação OU a mensagem principal já trouxe o valor de juros/renovação,
+      // remove o bloco de renovação do rodapé para evitar duplicidade.
+      const textoRodapeBase =
+        semRenovacao || principalJaTemRenovacao
+          ? removerBlocoRenovacao(rodapeTpl.texto)
+          : rodapeTpl.texto;
 
       const rodape = renderizar(textoRodapeBase, contexto);
       if (rodape.texto) texto = `${texto}\n\n${rodape.texto}`;

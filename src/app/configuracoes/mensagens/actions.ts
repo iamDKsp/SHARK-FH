@@ -198,9 +198,10 @@ export async function enviarTeste(chave: string, texto: string, telefone: string
   if (ehCobranca) {
     const rodape = await resolverTemplate("cobranca.rodape");
     if (rodape.ativo && cfg.pix_chave) {
-      const textoRodape = chave.endsWith(".parcelado")
-        ? removerBlocoRenovacao(rodape.texto)
-        : rodape.texto;
+      const textoRodape =
+        chave.endsWith(".parcelado") || texto.includes("{valor_renovacao}")
+          ? removerBlocoRenovacao(rodape.texto)
+          : rodape.texto;
       corpo += `\n\n${renderizar(textoRodape, contexto).texto}`;
     }
   }
